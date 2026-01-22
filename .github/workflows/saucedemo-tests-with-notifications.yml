@@ -1,0 +1,298 @@
+name: Saucedemo Tests with Failure Handling
+
+# Trigger workflow on push to main/develop and on pull requests
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+
+# Set environment variables
+env:
+  NODE_VERSION: '18'
+  PLAYWRIGHT_BROWSERS_PATH: 0
+
+jobs:
+  # Job for running tests with retry strategies
+  test:
+    name: Test on ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    
+    # Matrix strategy for multiple browsers
+    strategy:
+      fail-fast: false  # Don't stop other browsers if one fails
+      matrix:
+        browser: [chromium, firefox, webkit]
+    
+    steps:
+      # Checkout code
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      # Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      # Install dependencies with retry
+      - name: Install dependencies
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: npm ci
+          
+      # Install Playwright browsers with retry
+      - name: Install Playwright browsers
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 15
+          max_attempts: 3
+          retry_wait_seconds: 60
+          command: npx playwright install --with-deps ${{ matrix.browser }}
+        
+      # Run linting
+      - name: Run linting
+        run: npm run lint
+        
+      # Run type checking
+      - name: Run type checking
+        run: npm run build
+        
+      # Run tests with retry strategy for flaky tests (requirement 8.3)
+      - name: Run Playwright tests on ${{ matrix.browser }}
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 30
+          max_attempts: 2  # Retry once for flaky tests
+          retry_wait_seconds: 30
+          command: npm run test:${{ matrix.browser }}
+        env:
+          CI: true
+          
+      # Upload test results as artifacts
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.browser }}
+          path: |
+            test-results/
+            reports/
+          retention-days: 30
+          
+      # Upload HTML report
+      - name: Upload HTML report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: html-report-${{ matrix.browser }}
+          path: reports/html-report/
+          retention-days: 30
+          
+      # Create failure summary for this browser
+      - name: Create failure summary
+        if: failure()
+        run: |
+          echo "BROWSER_FAILED=${{ matrix.browser }}" >> $GITHUB_ENV
+          echo "Tests failed on ${{ matrix.browser }}" >> failure-summary.txt
+          
+      # Upload failure summary
+      - name: Upload failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-summary-${{ matrix.browser }}
+          path: failure-summary.txt
+
+  # Job for deployment blocking and notifications
+  deployment-gate:
+    name: Deployment Gate
+    runs-on: ubuntu-latest
+    needs: test
+    if: always()
+    
+    steps:
+      # Download all test artifacts
+      - name: Download all test artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-test-results/
+          
+      # Analyze test results and block deployment if tests failed
+      - name: Analyze test results and block deployment
+        id: test-analysis
+        run: |
+          echo "Analyzing test results..."
+          
+          # Initialize variables
+          FAILED_BROWSERS=""
+          TOTAL_FAILURES=0
+          
+          # Check each browser for failures
+          for browser in chromium firefox webkit; do
+            if [ -d "all-test-results/test-results-$browser" ]; then
+              # Check for failed tests in JSON reports
+              if find "all-test-results/test-results-$browser" -name "*.json" -exec grep -l '"status":"failed"' {} \; | head -1; then
+                FAILED_BROWSERS="$FAILED_BROWSERS $browser"
+                TOTAL_FAILURES=$((TOTAL_FAILURES + 1))
+                echo "❌ Tests failed on $browser"
+              else
+                echo "✅ Tests passed on $browser"
+              fi
+            fi
+          done
+          
+          # Set outputs for notification step
+          echo "failed_browsers=$FAILED_BROWSERS" >> $GITHUB_OUTPUT
+          echo "total_failures=$TOTAL_FAILURES" >> $GITHUB_OUTPUT
+          
+          # Create detailed summary
+          echo "# Test Results Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ $TOTAL_FAILURES -gt 0 ]; then
+            echo "❌ **DEPLOYMENT BLOCKED** - Tests failed on: $FAILED_BROWSERS" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "## Failed Browsers:" >> $GITHUB_STEP_SUMMARY
+            for browser in $FAILED_BROWSERS; do
+              echo "- $browser" >> $GITHUB_STEP_SUMMARY
+            done
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Please check the test artifacts and fix the failing tests before deployment." >> $GITHUB_STEP_SUMMARY
+            
+            # Block deployment by failing the job
+            exit 1
+          else
+            echo "✅ **DEPLOYMENT APPROVED** - All tests passed across all browsers" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "All tests passed successfully. Deployment can proceed." >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # Job for sending notifications on failure
+  notify-failure:
+    name: Notify on Failure
+    runs-on: ubuntu-latest
+    needs: [test, deployment-gate]
+    if: failure()
+    
+    steps:
+      # Download failure summaries
+      - name: Download failure summaries
+        uses: actions/download-artifact@v4
+        with:
+          path: failure-summaries/
+          pattern: failure-summary-*
+          
+      # Send Slack notification (if SLACK_WEBHOOK is configured)
+      - name: Send Slack notification
+        if: env.SLACK_WEBHOOK != ''
+        uses: 8398a7/action-slack@v3
+        with:
+          status: failure
+          channel: '#qa-alerts'
+          text: |
+            🚨 **Saucedemo Tests Failed** 🚨
+            
+            **Repository:** ${{ github.repository }}
+            **Branch:** ${{ github.ref_name }}
+            **Commit:** ${{ github.sha }}
+            **Author:** ${{ github.actor }}
+            
+            **Failed on:** ${{ needs.deployment-gate.outputs.failed_browsers || 'Multiple browsers' }}
+            
+            **Action:** [View Details](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            
+            Please check the test results and fix the failing tests.
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+          
+      # Send email notification using GitHub's built-in notification
+      - name: Create issue on test failure
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = `🚨 Test Failure on ${context.ref.replace('refs/heads/', '')} branch`;
+            const body = `
+            ## Test Failure Report
+            
+            **Repository:** ${context.repo.owner}/${context.repo.repo}
+            **Branch:** ${context.ref.replace('refs/heads/', '')}
+            **Commit:** ${context.sha}
+            **Author:** ${context.actor}
+            **Workflow:** ${context.workflow}
+            **Run ID:** ${context.runId}
+            
+            ### Details
+            Tests failed during automated execution. Please check the [workflow run](${context.payload.repository.html_url}/actions/runs/${context.runId}) for detailed information.
+            
+            ### Action Required
+            1. Review the test failure logs
+            2. Fix the failing tests
+            3. Push the fixes to trigger a new test run
+            
+            This issue will be automatically closed when tests pass again.
+            `;
+            
+            // Check if there's already an open issue for test failures
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'test-failure,automated'
+            });
+            
+            if (issues.data.length === 0) {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: title,
+                body: body,
+                labels: ['test-failure', 'automated', 'bug']
+              });
+            }
+
+  # Job for closing test failure issues when tests pass
+  close-failure-issues:
+    name: Close Failure Issues
+    runs-on: ubuntu-latest
+    needs: [test, deployment-gate]
+    if: success()
+    
+    steps:
+      - name: Close test failure issues
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Find open test failure issues
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'test-failure,automated'
+            });
+            
+            // Close them with a success comment
+            for (const issue of issues.data) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `✅ Tests are now passing! Closing this issue automatically.
+                
+                **Fixed in:** ${context.sha}
+                **Workflow:** [${context.runId}](${context.payload.repository.html_url}/actions/runs/${context.runId})`
+              });
+              
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed'
+              });
+            }

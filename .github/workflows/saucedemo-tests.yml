@@ -1,0 +1,169 @@
+name: Saucedemo Automation Tests
+
+# Trigger workflow on push to main/develop and on pull requests
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  # Allow manual trigger
+  workflow_dispatch:
+
+# Set environment variables
+env:
+  NODE_VERSION: '18'
+  PLAYWRIGHT_BROWSERS_PATH: 0
+
+jobs:
+  # Job for running tests across multiple browsers
+  test:
+    name: Test on ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    
+    # Matrix strategy for multiple browsers as per requirements
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    
+    steps:
+      # Checkout code
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      # Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      # Install dependencies
+      - name: Install dependencies
+        run: npm ci
+        
+      # Install Playwright browsers
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+        
+      # Run linting
+      - name: Run linting
+        run: npm run lint
+        
+      # Run type checking
+      - name: Run type checking
+        run: npm run build
+        
+      # Run tests for specific browser
+      - name: Run Playwright tests on ${{ matrix.browser }}
+        run: npm run test:${{ matrix.browser }}
+        env:
+          CI: true
+          
+      # Upload test results as artifacts (requirement 1.4, 8.2)
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.browser }}
+          path: |
+            test-results/
+            reports/
+          retention-days: 30
+          
+      # Upload HTML report
+      - name: Upload HTML report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: html-report-${{ matrix.browser }}
+          path: reports/html-report/
+          retention-days: 30
+
+  # Job for cross-browser testing summary
+  test-summary:
+    name: Test Summary
+    runs-on: ubuntu-latest
+    needs: test
+    if: always()
+    
+    steps:
+      # Download all test artifacts
+      - name: Download all test artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-test-results/
+          
+      # Create combined test summary
+      - name: Create test summary
+        run: |
+          echo "# Test Results Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          # Check if any tests failed
+          if find all-test-results -name "*.json" -exec grep -l '"status":"failed"' {} \; | head -1; then
+            echo "❌ Some tests failed" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "## Failed Tests by Browser:" >> $GITHUB_STEP_SUMMARY
+            
+            for browser in chromium firefox webkit; do
+              if [ -d "all-test-results/test-results-$browser" ]; then
+                echo "### $browser" >> $GITHUB_STEP_SUMMARY
+                if find "all-test-results/test-results-$browser" -name "*.json" -exec grep -l '"status":"failed"' {} \; | head -1; then
+                  echo "- Tests failed on $browser" >> $GITHUB_STEP_SUMMARY
+                else
+                  echo "- All tests passed on $browser" >> $GITHUB_STEP_SUMMARY
+                fi
+              fi
+            done
+          else
+            echo "✅ All tests passed across all browsers" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+      # Set job status based on test results
+      - name: Check test results
+        run: |
+          # Check if any tests failed
+          if find all-test-results -name "*.json" -exec grep -l '"status":"failed"' {} \; | head -1; then
+            echo "Tests failed - blocking deployment"
+            exit 1
+          else
+            echo "All tests passed"
+          fi
+
+  # Job for mobile testing (optional but good to have)
+  mobile-test:
+    name: Mobile Tests
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: Install dependencies
+        run: npm ci
+        
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        
+      - name: Run mobile tests
+        run: npm run test:mobile
+        env:
+          CI: true
+          
+      - name: Upload mobile test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-test-results
+          path: |
+            test-results/
+            reports/
+          retention-days: 30
