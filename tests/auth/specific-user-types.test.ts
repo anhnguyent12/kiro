@@ -390,8 +390,7 @@ test.describe('Specific User Types Unit Tests', () => {
   });
 
   test.describe('Cross-User Comparison Tests', () => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    test('should compare all user types functionality', async ({ page }) => {
+    test('should compare all user types functionality', async () => {
       const users = [
         { user: TestDataManager.getUserByType(UserType.STANDARD), type: 'standard', shouldLogin: true },
         { user: TestDataManager.getUserByType(UserType.PROBLEM), type: 'problem', shouldLogin: true },

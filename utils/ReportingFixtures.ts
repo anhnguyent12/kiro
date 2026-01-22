@@ -23,7 +23,7 @@ let globalReportingUtils: TestReportingUtils | null = null;
 
 export const test = base.extend<ReportingFixtures>({
   // Reporting utilities fixture
-  reportingUtils: async ({}, use) => {
+  reportingUtils: async (_, use) => {
     if (!globalReportingUtils) {
       globalReportingUtils = new TestReportingUtils({
         enableScreenshots: true,
@@ -80,7 +80,7 @@ export const test = base.extend<ReportingFixtures>({
  * Auto-reporting test that automatically tracks test execution
  */
 export const autoReportingTest = base.extend<ReportingFixtures & { autoTracker: string }>({
-  reportingUtils: async ({}, use) => {
+  reportingUtils: async (_, use) => {
     if (!globalReportingUtils) {
       globalReportingUtils = new TestReportingUtils({
         enableScreenshots: true,

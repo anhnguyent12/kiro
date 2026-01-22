@@ -23,8 +23,7 @@ test.describe('Feature: saucedemo-automation, Property 14: Multi-user test repor
     inventoryPage = new InventoryPage(page);
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  test('should generate separate test results for each user type', async ({ page, browserName }) => {
+  test('should generate separate test results for each user type', async ({ browserName }) => {
     // Get all user types for testing
     const allUsers = TestDataManager.getDetailedUsers();
     const testResults: TestResult[] = [];

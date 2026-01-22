@@ -28,6 +28,7 @@
     "data/**/*",
     "utils/**/*",
     "config/**/*",
+    "scripts/**/*",
     "playwright.config.ts"
   ],
   "exclude": [

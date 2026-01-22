@@ -155,7 +155,7 @@ test.describe('Cross-browser compatibility tests', () => {
           
           // Test const/let
           const constVar = 'test';
-          let letVar = 'test';
+          const letVar = 'test';
           
           // Test template literals
           const template = `Hello ${constVar}`;

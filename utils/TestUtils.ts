@@ -36,7 +36,6 @@ export class TestUtils {
       
       // Additional wait for any dynamic content
       await page.waitForFunction(() => {
-        // @ts-ignore - This code runs in browser context
         return document.readyState === 'complete';
       }, { timeout: 5000 });
       
@@ -256,20 +255,26 @@ export class TestUtils {
    */
   static generateTestData(type: 'email' | 'name' | 'phone' | 'address' | 'zipcode'): string {
     switch (type) {
-      case 'email':
+      case 'email': {
         return `test${this.generateRandomString(8)}@example.com`;
-      case 'name':
+      }
+      case 'name': {
         const firstNames = ['John', 'Jane', 'Mike', 'Sarah', 'David', 'Lisa'];
         const lastNames = ['Smith', 'Johnson', 'Williams', 'Brown', 'Jones', 'Garcia'];
         return `${firstNames[Math.floor(Math.random() * firstNames.length)]} ${lastNames[Math.floor(Math.random() * lastNames.length)]}`;
-      case 'phone':
+      }
+      case 'phone': {
         return `555-${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 9000) + 1000}`;
-      case 'address':
+      }
+      case 'address': {
         return `${Math.floor(Math.random() * 9999) + 1} ${this.generateRandomString(8)} St`;
-      case 'zipcode':
+      }
+      case 'zipcode': {
         return `${Math.floor(Math.random() * 90000) + 10000}`;
-      default:
+      }
+      default: {
         return this.generateRandomString(10);
+      }
     }
   }
 
@@ -287,7 +292,6 @@ export class TestUtils {
       // Wait for element to be stable (not moving)
       await page.waitForFunction(
         (sel) => {
-          // @ts-ignore - This code runs in browser context
           const element = document.querySelector(sel);
           if (!element) return false;
           
